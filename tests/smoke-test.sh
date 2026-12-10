@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the Omni image, boots it on an empty volume and checks what the repository
-# promises: the managed settings apply, the Webapp requires sign-in, every added tool
-# runs as the unprivileged user, and state survives replacing the container.
+# promises: the managed settings apply, the Webapp requires sign-in, secrets stay out of
+# the environment of the commands Omni runs, every added tool runs as the unprivileged
+# user, and state survives replacing the container.
 #
 # Usage: tests/smoke-test.sh
 #   OMNI_TEST_IMAGE=<image>  test an image that is already built, instead of building.
@@ -41,7 +42,7 @@ start_container() {
     -v "$volume:/opt/data" \
     -e OMNI_LLM_BASE_URL=http://127.0.0.1:9/v1 \
     -e OMNI_MODEL="$expected_model" \
-    -e OMNI_LLM_API_KEY=smoke-test-key \
+    -e HERMES_MODEL_API_KEY=smoke-test-key \
     -e OMNI_PUBLIC_URL="$expected_public_url" \
     -e OMNI_TRUSTED_PROXY="$expected_trusted_proxy" \
     -e OMNI_TIMEZONE="$expected_timezone" \
@@ -100,7 +101,7 @@ pass "SOUL.md was seeded from the repository"
 echo "== managed settings"
 expect_config model.provider custom
 expect_config model.default "$expected_model"
-expect_config model.key_env OMNI_LLM_API_KEY
+expect_config model.key_env HERMES_MODEL_API_KEY
 expect_config webapp.enabled true
 expect_config webapp.public_url "$expected_public_url"
 expect_config dashboard.trusted_proxies "$expected_trusted_proxy"
@@ -109,6 +110,7 @@ expect_config cron.allow_agent_scheduling true
 expect_config approvals.cron_mode deny
 expect_config approvals.unattended_mode deny
 expect_config terminal.backend local
+expect_config tools.tool_search.enabled on
 pass "managed settings are active"
 
 # The refusal exits non-zero, so the output is captured before it is checked.
@@ -116,6 +118,38 @@ refusal=$(docker exec "$container" hermes config set model.default changed-by-te
 grep -q 'managed by your administrator' <<<"$refusal" || fail "hermes config set did not refuse a managed key"
 expect_config model.default "$expected_model"
 pass "a managed key cannot be changed"
+
+# The container has no Cloudflare token, so Hermes lists the server without calling it.
+docker exec "$container" hermes mcp list | grep -q '^ *cloudflare ' || fail "the Cloudflare MCP server is not configured"
+pass "the Cloudflare MCP server is configured and a missing token did not stop the start"
+
+echo "== secrets stay out of the commands Omni runs"
+# Prints each given name that a command run by Omni would find in its environment.
+# _make_run_env builds the environment of a foreground command and _sanitize_subprocess_env
+# that of a background one. Both are private to Hermes: if an upstream release renames
+# them, this check fails and the image is not published until the check is updated.
+visible_to_tools() {
+  docker exec -i -u hermes -e HOME=/opt/data/home \
+    -e HERMES_PROVIDER_CLOUDFLARE_API_KEY=smoke-test-cloudflare-token \
+    -e OMNI_SMOKE_NOT_A_SECRET=visible \
+    "$container" /opt/hermes/.venv/bin/python -P - "$@" <<'PYTHON'
+import os, sys
+sys.path.insert(0, "/opt/hermes")
+from terminal_backends.local import _make_run_env, _sanitize_subprocess_env
+foreground = _make_run_env({})
+background = _sanitize_subprocess_env(dict(os.environ))
+for name in sys.argv[1:]:
+    if name in foreground or name in background:
+        print(name)
+PYTHON
+}
+
+visible=$(visible_to_tools HERMES_MODEL_API_KEY HERMES_PROVIDER_CLOUDFLARE_API_KEY \
+  HERMES_DASHBOARD_BASIC_AUTH_PASSWORD HERMES_DASHBOARD_BASIC_AUTH_SECRET OMNI_SMOKE_NOT_A_SECRET) \
+  || fail "could not build the environment Hermes gives a command"
+# An ordinary variable must come through, or the check would pass on an empty environment.
+[ "$visible" = OMNI_SMOKE_NOT_A_SECRET ] || fail "a command run by Omni would see: $(tr '\n' ' ' <<<"$visible")"
+pass "the model key, the Cloudflare token and the Webapp secrets are removed"
 
 echo "== Webapp sign-in"
 docker exec "$container" sh -c \

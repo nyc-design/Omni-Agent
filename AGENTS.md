@@ -6,6 +6,7 @@ Omni is a Hermes Agent personal assistant, shipped as one derived image and one 
 - **Prefer native Hermes features.** Settings go in `managed/config.yaml` (Hermes's managed scope at `/etc/hermes/config.yaml`), not in start-up scripts that edit the data volume. Keep upstream's entrypoint.
 - **Install tools the way their own docs say**, in the `Dockerfile`. No wrapper scripts.
 - **Check key names against the Hermes source** (`hermes_cli/config_defaults.py`) before adding one to `managed/config.yaml`, and add an `expect_config` line for it in `tests/smoke-test.sh`.
+- **A container variable that holds a secret needs a name Hermes strips** from the commands Omni runs: `HERMES_MODEL_API_KEY` or `HERMES_PROVIDER_<NAME>_API_KEY` (`_is_hermes_internal_secret` in `terminal_backends/local_env_policy.py`). Hermes does not strip names declared only in the managed scope or under `mcp_servers`. Add each new one to the visibility check in `tests/smoke-test.sh`.
 - **Run `tests/smoke-test.sh` before opening a pull request.** It needs Docker and a few minutes. CI runs it on amd64 and arm64 and publishes only from `main`.
 - `SOUL.md` is in every prompt Omni sees, so keep it short. It is copied to the volume on first boot only; changing it here does not change a running deployment.
 - The host is changed only by its owner. Describe a host change (compose, `.env`, DNS, the inference router) and let the owner apply it.

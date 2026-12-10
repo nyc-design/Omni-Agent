@@ -38,6 +38,7 @@ The image adds `gh`, `jq`, `gcloud`, `gwscli` (Google's Workspace CLI), `coder` 
 | `OMNI_WEBAPP_PASSWORD` | | Sign-in password. Generate with `openssl rand -base64 24`. |
 | `OMNI_WEBAPP_SESSION_SECRET` | | Signs sign-in sessions. Generate with `openssl rand -base64 32`. |
 | `OMNI_TIMEZONE` | `Europe/Berlin` | IANA timezone. Schedules such as "every day at 8" are read in it. |
+| `OMNI_CLOUDFLARE_API_TOKEN` | | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
 
 Find the subnet for `OMNI_TRUSTED_PROXY` with `docker network inspect <network> --format '{{(index .IPAM.Config 0).Subnet}}'`.
 
@@ -66,7 +67,21 @@ docker exec -it -u hermes -e HOME=/opt/data/home omni oci setup config
 
 `gwscli` first needs an OAuth client: see `/usr/local/share/doc/gwscli/README.md` in the container. Start with the read-only bundle. Google's scope for creating Gmail drafts also allows sending, so "draft but never send" rests on Omni's own rule to ask first, not on Google.
 
-Hermes removes credentials from the environment of the tools it runs, which is why a token in the compose file would not reach `gh`.
+A token for one of these tools does not belong in the compose file. Hermes removes the names it knows, `GH_TOKEN` among them, from the environment of the commands Omni runs, so `gh` would not see it. Sign the tool in instead.
+
+### Cloudflare
+
+Omni reaches Cloudflare through Cloudflare's own hosted MCP server (`https://mcp.cloudflare.com/mcp`), which covers the whole Cloudflare API. `managed/config.yaml` registers the server, and `OMNI_CLOUDFLARE_API_TOKEN` in the host `.env` is the token it sends.
+
+The token's permissions are Omni's permissions, so create a narrow one in the Cloudflare dashboard under My Profile, API Tokens. For DNS only, the "Edit zone DNS" template limited to the one zone is enough. Do not turn on Client IP Address Filtering for the token, because Cloudflare's MCP server does not accept such tokens.
+
+Without the key Omni starts normally and has no Cloudflare access.
+
+### Secrets
+
+Secrets reach the container as environment variables from the host `.env`. Hermes removes its own secret names from the environment of every command Omni runs, and the snippet uses those names (`HERMES_MODEL_API_KEY`, `HERMES_PROVIDER_CLOUDFLARE_API_KEY`) for that reason. The smoke test checks that neither appears.
+
+This stops a secret from turning up in the output of `env` or being inherited by a script. It is not a wall. Omni's commands run as the same user as Hermes, so a command that sets out to read the Hermes process's environment can. Give Omni only tokens whose full permissions you accept it using.
 
 ## What survives a restart
 
@@ -84,11 +99,17 @@ The data directory lives on one disk. `docker exec omni hermes backup` writes a 
 
 There are three places, and each has one owner.
 
-**`managed/config.yaml` belongs to this repository.** It pins the inference endpoint, the Webapp, the timezone, agent-created schedules and the rules for unattended runs. Change it with a pull request. `hermes config set` refuses these keys, and `docker exec omni hermes config` lists them.
+**`managed/config.yaml` belongs to this repository.** It pins the inference endpoint, the Webapp, the timezone, agent-created schedules, the rules for unattended runs, Tool Search and the Cloudflare MCP server. Change it with a pull request. `hermes config set` refuses these keys, and `docker exec omni hermes config` lists them.
 
 **`/opt/data/config.yaml` belongs to Omni and its owner.** Every key that the managed file does not pin can be changed there, from the Webapp or with `hermes config set`.
 
 **`SOUL.md` is seeded once.** After the first boot the copy on the volume is the one in use, and an image update does not overwrite it, so Omni and its owner can refine it. To take the repository's version again, delete `/opt/coder-stack/omni-data/SOUL.md` and restart the container.
+
+### MCP servers
+
+Omni or its owner adds an MCP server with `hermes mcp add`, which writes to `/opt/data/config.yaml`. Only a server that every deployment should have, such as Cloudflare, belongs in `managed/config.yaml`.
+
+MCP tools do not fill the prompt. Hermes's Tool Search (`tools.tool_search.enabled: "on"`, pinned in `managed/config.yaml`) leaves the descriptions of MCP and plugin tools out of each request. The model gets three small tools instead, to search for a tool, read its description and call it. A short list of tool names is still included; `tools.tool_search.listing_max_tokens` (default 4000) caps its size and can be lowered on the volume.
 
 ## Updates
 
