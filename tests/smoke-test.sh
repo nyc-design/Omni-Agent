@@ -1,0 +1,159 @@
+#!/usr/bin/env bash
+# Builds the Omni image, boots it on an empty volume and checks what the repository
+# promises: the managed settings apply, the Webapp requires sign-in, every added tool
+# runs as the unprivileged user, and state survives replacing the container.
+#
+# Usage: tests/smoke-test.sh
+#   OMNI_TEST_IMAGE=<image>  test an image that is already built, instead of building.
+#   HERMES_IMAGE=<image>     upstream image to build on (default: the latest release).
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+image=${OMNI_TEST_IMAGE:-omni-agent:smoke-test}
+hermes_image=${HERMES_IMAGE:-nousresearch/hermes-agent:latest}
+container=omni-smoke-$$
+volume=omni-smoke-data-$$
+
+# Throwaway values. None of them is a real credential or a real address.
+webapp_username=owner
+webapp_password=smoke-test-password
+expected_model=smoke-test-model
+expected_public_url=https://omni.example.test
+expected_trusted_proxy=172.30.0.0/24
+expected_timezone=Asia/Tokyo
+
+cleanup() {
+  docker rm -f "$container" >/dev/null 2>&1 || true
+  docker volume rm "$volume" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+fail() {
+  echo "FAIL: $*" >&2
+  docker logs --tail 60 "$container" >&2 2>&1 || true
+  exit 1
+}
+
+pass() { echo "ok: $*"; }
+
+start_container() {
+  docker run -d --name "$container" --shm-size 1g \
+    -v "$volume:/opt/data" \
+    -e OMNI_LLM_BASE_URL=http://127.0.0.1:9/v1 \
+    -e OMNI_MODEL="$expected_model" \
+    -e OMNI_LLM_API_KEY=smoke-test-key \
+    -e OMNI_PUBLIC_URL="$expected_public_url" \
+    -e OMNI_TRUSTED_PROXY="$expected_trusted_proxy" \
+    -e OMNI_TIMEZONE="$expected_timezone" \
+    -e HERMES_DASHBOARD_BASIC_AUTH_USERNAME="$webapp_username" \
+    -e HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="$webapp_password" \
+    -e HERMES_DASHBOARD_BASIC_AUTH_SECRET=smoke-test-signing-secret-0123456789abcdef \
+    "$image" gateway run >/dev/null
+}
+
+# The Webapp answers /api/status without sign-in. It is ready when the gateway runs.
+wait_until_ready() {
+  for _ in $(seq 1 90); do
+    if docker exec "$container" sh -c \
+      'curl -fsS http://127.0.0.1:9120/api/status 2>/dev/null | jq -e ".gateway_running" >/dev/null' 2>/dev/null; then
+      return 0
+    fi
+    [ "$(docker inspect "$container" --format '{{.State.Running}}')" = true ] || fail "container exited during start"
+    sleep 2
+  done
+  fail "Webapp was not ready after 180 seconds"
+}
+
+config_value() { docker exec "$container" hermes config get "$1" | tail -n 1 | sed 's/^[[:space:]-]*//'; }
+
+expect_config() {
+  local actual
+  actual=$(config_value "$1")
+  [ "$actual" = "$2" ] || fail "config $1 is '$actual', expected '$2'"
+}
+
+http_status() { docker exec "$container" curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+login_status() {
+  http_status -X POST -H 'Content-Type: application/json' \
+    -d "{\"provider\":\"basic\",\"username\":\"$webapp_username\",\"password\":\"$1\"}" \
+    http://127.0.0.1:9120/auth/password-login
+}
+
+# Build on the digest that the upstream tag points at right now. CI publishes from the
+# same digest, so the published image has the base that this test ran against.
+if [ -z "${OMNI_TEST_IMAGE:-}" ]; then
+  docker pull "$hermes_image"
+  hermes_digest=$(docker image inspect "$hermes_image" --format '{{index .RepoDigests 0}}')
+  docker build --load --build-arg "HERMES_IMAGE=$hermes_digest" -t "$image" "$repo_root"
+fi
+
+echo "== first boot on an empty volume"
+start_container
+wait_until_ready
+pass "gateway and Webapp started"
+
+docker exec "$container" cat /opt/data/SOUL.md | cmp -s - "$repo_root/SOUL.md" \
+  || fail "SOUL.md on the volume differs from the repository's SOUL.md"
+pass "SOUL.md was seeded from the repository"
+
+echo "== managed settings"
+expect_config model.provider custom
+expect_config model.default "$expected_model"
+expect_config model.key_env OMNI_LLM_API_KEY
+expect_config webapp.enabled true
+expect_config webapp.public_url "$expected_public_url"
+expect_config dashboard.trusted_proxies "$expected_trusted_proxy"
+expect_config timezone "$expected_timezone"
+expect_config cron.allow_agent_scheduling true
+expect_config approvals.cron_mode deny
+expect_config approvals.unattended_mode deny
+expect_config terminal.backend local
+pass "managed settings are active"
+
+# The refusal exits non-zero, so the output is captured before it is checked.
+refusal=$(docker exec "$container" hermes config set model.default changed-by-test 2>&1 || true)
+grep -q 'managed by your administrator' <<<"$refusal" || fail "hermes config set did not refuse a managed key"
+expect_config model.default "$expected_model"
+pass "a managed key cannot be changed"
+
+echo "== Webapp sign-in"
+docker exec "$container" sh -c \
+  'curl -fsS http://127.0.0.1:9120/api/status | jq -e ".auth_required and (.auth_providers | index(\"basic\"))" >/dev/null' \
+  || fail "Webapp does not report username/password sign-in as required"
+[ "$(http_status http://127.0.0.1:9120/api/sessions)" = 401 ] || fail "an unauthenticated API request was not rejected"
+[ "$(login_status wrong-password)" = 401 ] || fail "a wrong password was not rejected"
+[ "$(login_status "$webapp_password")" = 200 ] || fail "the configured password was not accepted"
+pass "Webapp rejects anonymous requests and accepts the configured login"
+
+echo "== tools as the unprivileged user"
+for tool_command in "gh --version" "jq --version" "gcloud --version" "gwscli version" \
+  "coder version" "oci --version" "git --version" "rg --version" "node --version"; do
+  docker exec -u hermes -e HOME=/opt/data/home "$container" sh -c "$tool_command" >/dev/null 2>&1 \
+    || fail "'$tool_command' failed as the hermes user"
+done
+pass "all tools run"
+
+echo "== state survives replacing the container"
+docker exec "$container" hermes cron create --name smoke-persistence --paused 'every 1h' 'Smoke test job.' >/dev/null
+docker exec "$container" hermes config set dashboard.theme midnight >/dev/null
+docker exec -u hermes "$container" sh -c '
+  printf "smoke-memory\n" > /opt/data/memories/MEMORY.md
+  printf "\nOwner edit.\n" >> /opt/data/SOUL.md
+  mkdir -p /opt/data/home/.config/smoke && printf "smoke-credential\n" > /opt/data/home/.config/smoke/token'
+
+docker stop -t 90 "$container" >/dev/null
+[ "$(docker inspect "$container" --format '{{.State.ExitCode}}')" = 0 ] || fail "the container did not stop cleanly"
+docker rm "$container" >/dev/null
+start_container
+wait_until_ready
+
+grep -q smoke-persistence <<<"$(docker exec "$container" hermes cron list)" || fail "the scheduled job was lost"
+expect_config dashboard.theme midnight
+[ "$(docker exec "$container" cat /opt/data/memories/MEMORY.md)" = smoke-memory ] || fail "the memory file was lost"
+[ "$(docker exec "$container" cat /opt/data/home/.config/smoke/token)" = smoke-credential ] || fail "a tool credential file was lost"
+docker exec "$container" grep -q '^Owner edit\.$' /opt/data/SOUL.md || fail "an edit to SOUL.md on the volume was overwritten"
+expect_config model.default "$expected_model"
+pass "scheduled job, memory, user config, tool credentials and SOUL.md edits survived"
+
+echo "smoke test passed"
