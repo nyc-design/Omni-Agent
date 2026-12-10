@@ -48,6 +48,12 @@ RUN curl -fsSL https://raw.githubusercontent.com/oracle/oci-cli/master/scripts/i
       --install-dir /opt/oci-cli --exec-dir /usr/local/bin --script-dir /opt/oci-cli/scripts \
  && rm -f /tmp/install-oci-cli.sh
 
+# Cloudflare CLI: upstream's npm install. The image's own npm prefix is not on PATH,
+# so --prefix puts the cf command in /usr/local/bin. npm skips the install script of
+# workerd, the local Workers runtime, which only `cf dev` needs.
+RUN npm install --global --prefix /usr/local cf \
+ && npm cache clean --force
+
 # Settings the repository owns. Hermes reads /etc/hermes/config.yaml as its managed
 # scope: these keys win over the config file on the data volume.
 COPY --chmod=0644 managed/config.yaml /etc/hermes/config.yaml

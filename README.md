@@ -2,7 +2,7 @@
 
 Omni is a personal assistant built on [Hermes Agent](https://github.com/NousResearch/hermes-agent). This repository packages it as one container image and one docker compose snippet.
 
-The host installs nothing. It adds the snippet to its compose file and a few keys to its `.env`, and Watchtower replaces the container whenever a new image is published.
+The host installs nothing. It adds the snippet to its compose file with its own values, and Watchtower replaces the container whenever a new image is published.
 
 ## What is in the repository
 
@@ -15,7 +15,7 @@ The host installs nothing. It adds the snippet to its compose file and a few key
 | `tests/smoke-test.sh` | Builds the image, boots it and checks the behaviour described below. |
 | `.github/workflows/build.yaml` | Builds for amd64 and arm64, runs the smoke test, then publishes `ghcr.io/nyc-design/omni-agent`. |
 
-The image adds `gh`, `jq`, `gcloud`, `gwscli` (Google's Workspace CLI), `coder` and `oci`. The upstream image already has git, curl, ripgrep, Node, uv, Chromium and ffmpeg. No credential is built into the image.
+The image adds `gh`, `jq`, `gcloud`, `gwscli` (Google's Workspace CLI), `cf` (Cloudflare's CLI), `coder` and `oci`. The upstream image already has git, curl, ripgrep, Node, uv, Chromium and ffmpeg. No credential is built into the image.
 
 ## Deploying
 
@@ -25,31 +25,38 @@ The image adds `gh`, `jq`, `gcloud`, `gwscli` (Google's Workspace CLI), `coder` 
 - Tailscale. Omni is reachable only from the tailnet, because Hermes allows username/password sign-in on a VPN but not on the public internet.
 - An OpenAI-compatible inference endpoint and a key for it.
 
-### Host `.env` keys
+### Values to set
 
-| Key | Example | Meaning |
+Settings are written directly in the compose block. The snippet holds example values; replace these on the host:
+
+| Line in the block | Example | Meaning |
 |---|---|---|
-| `OMNI_HOST` | `omni.example.com` | Hostname of the Webapp. Its DNS record points at the host's Tailscale address. |
 | `OMNI_LLM_BASE_URL` | `https://llm.example.com/v1` | Inference endpoint, ending in `/v1`. |
-| `OMNI_LLM_API_KEY` | | A key used only by Omni, so its usage can be told apart. |
-| `OMNI_MODEL` | `omni` | Optional. Model or routing-combo name. Defaults to `omni`. |
+| `OMNI_MODEL` | `omni` | Model or routing-combo name. |
+| `OMNI_PUBLIC_URL` and the Traefik `Host(...)` label | `omni.example.com` | Hostname of the Webapp. Its DNS record points at the host's Tailscale address. |
 | `OMNI_TRUSTED_PROXY` | `172.18.0.0/16` | Subnet of the Docker network that Traefik and Omni share. |
-| `OMNI_WEBAPP_USERNAME` | `owner` | Sign-in name. |
-| `OMNI_WEBAPP_PASSWORD` | | Sign-in password. Generate with `openssl rand -base64 24`. |
-| `OMNI_WEBAPP_SESSION_SECRET` | | Signs sign-in sessions. Generate with `openssl rand -base64 32`. |
+| `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` | `owner` | Sign-in name. |
 | `OMNI_TIMEZONE` | `Europe/Berlin` | IANA timezone. Schedules such as "every day at 8" are read in it. |
-| `OMNI_CLOUDFLARE_API_TOKEN` | | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
 
 Find the subnet for `OMNI_TRUSTED_PROXY` with `docker network inspect <network> --format '{{(index .IPAM.Config 0).Subnet}}'`.
+
+Only the secrets come from the host `.env`:
+
+| `.env` key | Meaning |
+|---|---|
+| `OMNI_LLM_API_KEY` | A key for the inference endpoint used only by Omni, so its usage can be told apart. |
+| `OMNI_WEBAPP_PASSWORD` | Sign-in password. Generate with `openssl rand -base64 24`. |
+| `OMNI_WEBAPP_SESSION_SECRET` | Signs sign-in sessions. Generate with `openssl rand -base64 32`. |
+| `OMNI_CLOUDFLARE_API_TOKEN` | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
 
 Compose expands `$` inside `.env` values. Put a value that contains `$` in single quotes.
 
 ### First start
 
 1. Create the data directory: `sudo mkdir -p /opt/coder-stack/omni-data`. The container gives it to its own unprivileged user on start.
-2. Add the keys above to the host `.env`.
-3. Append `docker-compose.snippet.yml` to the host compose file and run `docker compose up -d omni`.
-4. Open `https://<OMNI_HOST>` from a device on the tailnet and sign in.
+2. Append `docker-compose.snippet.yml` to the host compose file, replace the example values, and add the secrets to the host `.env`.
+3. Run `docker compose up -d omni`.
+4. Open the Webapp hostname from a device on the tailnet and sign in.
 
 The first boot takes about a minute, because Hermes installs its bundled skills onto the empty volume.
 
@@ -71,15 +78,17 @@ A token for one of these tools does not belong in the compose file. Hermes remov
 
 ### Cloudflare
 
-Omni reaches Cloudflare through Cloudflare's own hosted MCP server (`https://mcp.cloudflare.com/mcp`), which covers the whole Cloudflare API. `managed/config.yaml` registers the server, and `OMNI_CLOUDFLARE_API_TOKEN` in the host `.env` is the token it sends.
+Omni manages Cloudflare with `cf`, Cloudflare's own command-line tool, which covers the whole Cloudflare API. There are two ways to sign it in.
 
-The token's permissions are Omni's permissions, so create a narrow one in the Cloudflare dashboard under My Profile, API Tokens. For DNS only, the "Edit zone DNS" template limited to the one zone is enough. Do not turn on Client IP Address Filtering for the token, because Cloudflare's MCP server does not accept such tokens.
+**An API token.** Put a token in the host `.env` as `OMNI_CLOUDFLARE_API_TOKEN`. The snippet passes it to the container as `CLOUDFLARE_API_TOKEN`, which `cf` reads. The token's permissions are Omni's permissions, so create a narrow one in the Cloudflare dashboard under My Profile, API Tokens. For DNS only, the "Edit zone DNS" template limited to the one zone is enough. A token limited to one zone is the narrowest access Cloudflare offers, so prefer it.
 
-Without the key Omni starts normally and has no Cloudflare access.
+**A sign-in.** Leave the token out and run `docker exec -it -u hermes -e HOME=/opt/data/home omni cf auth login --no-browser`. `cf` prints a link to approve in a browser and keeps the sign-in on the data volume. `--scopes` chooses which OAuth scopes it asks for.
+
+Check either with `docker exec -u hermes -e HOME=/opt/data/home omni cf auth whoami`.
 
 ### Secrets
 
-Secrets reach the container as environment variables from the host `.env`. Hermes removes its own secret names from the environment of every command Omni runs, and the snippet uses those names (`HERMES_MODEL_API_KEY`, `HERMES_PROVIDER_CLOUDFLARE_API_KEY`) for that reason. The smoke test checks that neither appears.
+Hermes removes its own secret names from the environment of every command Omni runs, and the snippet uses such a name for the model key (`HERMES_MODEL_API_KEY`) for that reason. The smoke test checks that the model key and the Webapp secrets do not reach a command, and that the Cloudflare token does, because `cf` needs it.
 
 This stops a secret from turning up in the output of `env` or being inherited by a script. It is not a wall. Omni's commands run as the same user as Hermes, so a command that sets out to read the Hermes process's environment can. Give Omni only tokens whose full permissions you accept it using.
 
@@ -99,7 +108,7 @@ The data directory lives on one disk. `docker exec omni hermes backup` writes a 
 
 There are three places, and each has one owner.
 
-**`managed/config.yaml` belongs to this repository.** It pins the inference endpoint, the Webapp, the timezone, agent-created schedules, the rules for unattended runs, Tool Search and the Cloudflare MCP server. Change it with a pull request. `hermes config set` refuses these keys, and `docker exec omni hermes config` lists them.
+**`managed/config.yaml` belongs to this repository.** It pins the inference endpoint, the Webapp, the timezone, agent-created schedules, the rules for unattended runs and Tool Search. Change it with a pull request. `hermes config set` refuses these keys, and `docker exec omni hermes config` lists them.
 
 **`/opt/data/config.yaml` belongs to Omni and its owner.** Every key that the managed file does not pin can be changed there, from the Webapp or with `hermes config set`.
 
@@ -107,7 +116,7 @@ There are three places, and each has one owner.
 
 ### MCP servers
 
-Omni or its owner adds an MCP server with `hermes mcp add`, which writes to `/opt/data/config.yaml`. Only a server that every deployment should have, such as Cloudflare, belongs in `managed/config.yaml`.
+Omni or its owner adds an MCP server with `hermes mcp add`, which writes to `/opt/data/config.yaml`. The repository ships none: every bundled integration is a command-line tool.
 
 MCP tools do not fill the prompt. Hermes's Tool Search (`tools.tool_search.enabled: "on"`, pinned in `managed/config.yaml`) leaves the descriptions of MCP and plugin tools out of each request. The model gets three small tools instead, to search for a tool, read its description and call it. A short list of tool names is still included; `tools.tool_search.listing_max_tokens` (default 4000) caps its size and can be lowered on the volume.
 
@@ -138,4 +147,4 @@ The test needs Docker. It takes about three minutes once the image is built, use
 
 A tool belongs in the `Dockerfile` when Omni uses it regularly and it needs a system install. Omni runs everything else with `npx` or `uvx`.
 
-This repository is public. Keep hostnames, names, addresses and every other personal detail in the host `.env`, not here.
+This repository is public. The snippet holds example hostnames and an example timezone; the real ones are written into the host's compose file, not here.
