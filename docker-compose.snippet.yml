@@ -1,0 +1,71 @@
+# Append this service to the host's docker compose file. Nothing else is installed on
+# the host: the image carries the tools, the fixed settings and Omni's instructions,
+# and Watchtower replaces the container when a new image is published.
+#
+# Before the first start:
+#   sudo mkdir -p /opt/coder-stack/omni-data
+#   add the keys listed in README.md ("Host .env keys") to the host .env
+#   point the DNS record for OMNI_HOST at the host's Tailscale address
+#
+# Omni is reachable only from the tailnet. Hermes allows username/password sign-in
+# on a VPN but not on the public internet, so do not remove the allowlist below
+# without changing the sign-in method.
+
+services:
+  omni:
+    image: ghcr.io/nyc-design/omni-agent:latest
+    container_name: omni
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    # Chromium, which the browser tools use, needs more shared memory than the 64 MB default.
+    shm_size: 1g
+    # Longer than agent.restart_drain_timeout (60 s) in managed/config.yaml, so a
+    # chat turn in progress can finish before the container is killed.
+    stop_grace_period: 90s
+    environment:
+      # ── Inference ──────────────────────────────────────────────────────
+      # An OpenAI-compatible base URL ending in /v1, and a client key used only by Omni.
+      OMNI_LLM_BASE_URL: ${OMNI_LLM_BASE_URL:?set in .env}
+      # Hermes removes a variable named HERMES_MODEL_API_KEY from the environment of the
+      # commands Omni runs. Do not rename it (see managed/config.yaml).
+      HERMES_MODEL_API_KEY: ${OMNI_LLM_API_KEY:?set in .env}
+      # The model or routing-combo name sent with every request.
+      OMNI_MODEL: ${OMNI_MODEL:-omni}
+
+      # ── Webapp ─────────────────────────────────────────────────────────
+      OMNI_PUBLIC_URL: https://${OMNI_HOST:?set in .env}
+      # The subnet of the Docker network that Traefik and Omni share.
+      OMNI_TRUSTED_PROXY: ${OMNI_TRUSTED_PROXY:?set in .env}
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${OMNI_WEBAPP_USERNAME:?set in .env}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${OMNI_WEBAPP_PASSWORD:?set in .env}
+      # Signs sign-in sessions. Without it every restart signs everyone out.
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${OMNI_WEBAPP_SESSION_SECRET:?set in .env}
+
+      # ── Cloudflare (optional) ──────────────────────────────────────────
+      # An API token for Cloudflare's MCP server. Its permissions are Omni's permissions.
+      # Left empty, Omni starts normally without Cloudflare access. Hermes removes this
+      # variable name from the commands Omni runs too, so do not rename it.
+      HERMES_PROVIDER_CLOUDFLARE_API_KEY: ${OMNI_CLOUDFLARE_API_TOKEN:-}
+
+      # ── Locale ─────────────────────────────────────────────────────────
+      # IANA name, for example Europe/Berlin. Schedules are read in this timezone.
+      OMNI_TIMEZONE: ${OMNI_TIMEZONE:?set in .env}
+    volumes:
+      # Everything Omni must keep: memory, sessions, skills, scheduled jobs, its
+      # instructions, config, plugins and each tool's sign-in. A bind mount, not a
+      # named volume, so `docker compose down -v` cannot delete it and the host can
+      # back it up as a plain directory.
+      - /opt/coder-stack/omni-data:/opt/data
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.services.omni.loadbalancer.server.port=9120"
+      - "traefik.http.routers.omni.rule=Host(`${OMNI_HOST:?set in .env}`)"
+      - "traefik.http.routers.omni.entrypoints=websecure"
+      - "traefik.http.routers.omni.tls.certresolver=le"
+      - "traefik.http.routers.omni.service=omni"
+      # Tailnet only: the DNS record points at the Tailscale address, and the
+      # allowlist rejects every source outside Tailscale's address range.
+      - "traefik.http.routers.omni.middlewares=omni-tailnet-only"
+      - "traefik.http.middlewares.omni-tailnet-only.ipallowlist.sourcerange=100.64.0.0/10"
+
+      - "com.centurylinklabs.watchtower.enable=true"

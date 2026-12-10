@@ -1,0 +1,70 @@
+# Settings the repository owns. The image installs this file as /etc/hermes/config.yaml,
+# the Hermes "managed scope": each key below wins over /opt/data/config.yaml, and
+# `hermes config set` refuses to change it. Every other key stays editable on the volume.
+#
+# This file is world-readable inside the container, so it must hold no secrets.
+# `${NAME}` is replaced with the container environment variable NAME; the compose
+# snippet sets each one.
+#
+# A variable that holds a secret must use a name Hermes removes from the environment
+# of the commands Omni runs: HERMES_MODEL_API_KEY or HERMES_PROVIDER_<NAME>_API_KEY.
+# Hermes does not remove other names declared here, so OMNI_SOMETHING_TOKEN would
+# show up in the output of `env`. tests/smoke-test.sh checks this.
+
+model:
+  provider: custom
+  base_url: "${OMNI_LLM_BASE_URL}"
+  default: "${OMNI_MODEL}"
+  # Name of the environment variable that holds the key, not the key itself.
+  key_env: HERMES_MODEL_API_KEY
+
+# The Webapp is the browser and phone client. 0.0.0.0 is the container's own
+# interface; only the reverse proxy reaches it, because no host port is published.
+webapp:
+  enabled: true
+  host: 0.0.0.0
+  port: 9120
+  public_url: "${OMNI_PUBLIC_URL}"
+
+dashboard:
+  # The reverse proxy's address or its small dedicated subnet. Hermes only believes
+  # X-Forwarded-Proto and X-Forwarded-For from these peers.
+  trusted_proxies:
+    - "${OMNI_TRUSTED_PROXY}"
+
+timezone: "${OMNI_TIMEZONE}"
+
+cron:
+  # Lets a scheduled run create, reschedule and cancel jobs.
+  allow_agent_scheduling: true
+
+# These are the upstream defaults. Pinning them stops them being loosened later:
+# a run with nobody watching may not merge pull requests or push to a default branch.
+approvals:
+  cron_mode: deny
+  unattended_mode: deny
+
+agent:
+  # Seconds a chat turn in progress gets to finish when the container is stopped.
+  # Keep stop_grace_period in the compose snippet longer than this.
+  restart_drain_timeout: 60
+
+terminal:
+  backend: local
+
+tools:
+  tool_search:
+    # Tool Search keeps MCP and plugin tool descriptions out of every request. The model
+    # gets three small tools to search for, describe and call them on demand. "on" is
+    # pinned because upstream reserves the default "auto" for a mode that may send the
+    # full descriptions again. Quoted, because YAML reads a bare on as true.
+    enabled: "on"
+
+# Cloudflare's own hosted MCP server, which covers the whole Cloudflare API. The token
+# decides what Omni may touch, so scope it in the Cloudflare dashboard. Without a
+# token Hermes leaves the server disconnected and starts normally.
+mcp_servers:
+  cloudflare:
+    url: https://mcp.cloudflare.com/mcp
+    headers:
+      Authorization: "Bearer ${HERMES_PROVIDER_CLOUDFLARE_API_KEY}"
