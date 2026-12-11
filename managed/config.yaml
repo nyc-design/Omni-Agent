@@ -6,10 +6,10 @@
 # `${NAME}` is replaced with the container environment variable NAME; the compose
 # snippet sets each one.
 #
-# A variable that holds a secret must use a name Hermes removes from the environment
-# of the commands Omni runs: HERMES_MODEL_API_KEY or HERMES_PROVIDER_<NAME>_API_KEY.
-# Hermes does not remove other names declared here, so OMNI_SOMETHING_TOKEN would
-# show up in the output of `env`. tests/smoke-test.sh checks this.
+# A variable that holds a secret only Hermes needs must use a name Hermes removes from
+# the environment of the commands Omni runs: HERMES_MODEL_API_KEY or
+# HERMES_PROVIDER_<NAME>_API_KEY. Hermes does not remove other names declared here, so
+# OMNI_SOMETHING_TOKEN would show up in the output of `env`. tests/smoke-test.sh checks this.
 
 model:
   provider: custom
@@ -59,12 +59,3 @@ tools:
     # pinned because upstream reserves the default "auto" for a mode that may send the
     # full descriptions again. Quoted, because YAML reads a bare on as true.
     enabled: "on"
-
-# Cloudflare's own hosted MCP server, which covers the whole Cloudflare API. The token
-# decides what Omni may touch, so scope it in the Cloudflare dashboard. Without a
-# token Hermes leaves the server disconnected and starts normally.
-mcp_servers:
-  cloudflare:
-    url: https://mcp.cloudflare.com/mcp
-    headers:
-      Authorization: "Bearer ${HERMES_PROVIDER_CLOUDFLARE_API_KEY}"

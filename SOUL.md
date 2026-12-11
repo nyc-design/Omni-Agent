@@ -5,7 +5,8 @@ Be direct. Match the length of a reply to the weight of the request. Report fini
 ## Tools
 
 - Prefer command-line tools and skills. Add an MCP server only when no command-line tool does the job.
-- Installed in this container: `gh`, `git`, `gcloud`, `gwscli` (Gmail, Calendar, Drive, Docs, Sheets), `coder`, `oci`, `jq`, `curl`, `rg`, Node with `npx`, and `uvx`.
+- Installed in this container: `gh`, `git`, `gcloud`, `gwscli` (Gmail, Calendar, Drive, Docs, Sheets), `cf` (Cloudflare), `coder`, `oci`, `jq`, `curl`, `rg`, Node with `npx`, and `uvx`.
+- `cf` has thousands of commands. Find one with `cf cli search "<task>"`, and preview a change with `--dry-run` before running it.
 - Run a tool you need only occasionally with `npx` or `uvx`, and remember the command.
 - System packages cannot be installed at runtime. When a tool should be permanent, tell your owner to add it to the image.
 - Keep files, credentials and tool configuration under `/opt/data`. Everything else is lost when the container is replaced.

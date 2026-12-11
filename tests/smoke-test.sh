@@ -119,19 +119,14 @@ grep -q 'managed by your administrator' <<<"$refusal" || fail "hermes config set
 expect_config model.default "$expected_model"
 pass "a managed key cannot be changed"
 
-# The container has no Cloudflare token, so Hermes lists the server without calling it.
-docker exec "$container" hermes mcp list | grep -q '^ *cloudflare ' || fail "the Cloudflare MCP server is not configured"
-pass "the Cloudflare MCP server is configured and a missing token did not stop the start"
-
-echo "== secrets stay out of the commands Omni runs"
+echo "== which secrets reach the commands Omni runs"
 # Prints each given name that a command run by Omni would find in its environment.
 # _make_run_env builds the environment of a foreground command and _sanitize_subprocess_env
 # that of a background one. Both are private to Hermes: if an upstream release renames
 # them, this check fails and the image is not published until the check is updated.
 visible_to_tools() {
   docker exec -i -u hermes -e HOME=/opt/data/home \
-    -e HERMES_PROVIDER_CLOUDFLARE_API_KEY=smoke-test-cloudflare-token \
-    -e OMNI_SMOKE_NOT_A_SECRET=visible \
+    -e CLOUDFLARE_API_TOKEN=smoke-test-cloudflare-token \
     "$container" /opt/hermes/.venv/bin/python -P - "$@" <<'PYTHON'
 import os, sys
 sys.path.insert(0, "/opt/hermes")
@@ -144,12 +139,13 @@ for name in sys.argv[1:]:
 PYTHON
 }
 
-visible=$(visible_to_tools HERMES_MODEL_API_KEY HERMES_PROVIDER_CLOUDFLARE_API_KEY \
-  HERMES_DASHBOARD_BASIC_AUTH_PASSWORD HERMES_DASHBOARD_BASIC_AUTH_SECRET OMNI_SMOKE_NOT_A_SECRET) \
+visible=$(visible_to_tools HERMES_MODEL_API_KEY HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
+  HERMES_DASHBOARD_BASIC_AUTH_SECRET CLOUDFLARE_API_TOKEN) \
   || fail "could not build the environment Hermes gives a command"
-# An ordinary variable must come through, or the check would pass on an empty environment.
-[ "$visible" = OMNI_SMOKE_NOT_A_SECRET ] || fail "a command run by Omni would see: $(tr '\n' ' ' <<<"$visible")"
-pass "the model key, the Cloudflare token and the Webapp secrets are removed"
+# The cf command reads CLOUDFLARE_API_TOKEN from its environment, so that one name must
+# come through. It also proves the check does not pass on an empty environment.
+[ "$visible" = CLOUDFLARE_API_TOKEN ] || fail "a command run by Omni would see: $(tr '\n' ' ' <<<"$visible")"
+pass "the model key and the Webapp secrets are removed, and the Cloudflare token reaches cf"
 
 echo "== Webapp sign-in"
 docker exec "$container" sh -c \
@@ -161,7 +157,7 @@ docker exec "$container" sh -c \
 pass "Webapp rejects anonymous requests and accepts the configured login"
 
 echo "== tools as the unprivileged user"
-for tool_command in "gh --version" "jq --version" "gcloud --version" "gwscli version" \
+for tool_command in "gh --version" "jq --version" "gcloud --version" "gwscli version" "cf --version" \
   "coder version" "oci --version" "git --version" "rg --version" "node --version"; do
   docker exec -u hermes -e HOME=/opt/data/home "$container" sh -c "$tool_command" >/dev/null 2>&1 \
     || fail "'$tool_command' failed as the hermes user"
