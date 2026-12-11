@@ -1,7 +1,7 @@
 ---
 name: gwscli-accounts
 description: Gmail, Calendar, Drive and sign-in through gwscli accounts.
-version: 2.0.0
+version: 2.1.0
 author: Omni
 platforms: [linux]
 metadata:
@@ -43,14 +43,40 @@ Use this when a command fails for a missing scope, or when your owner asks for w
 
 ### Turn 1: start the sign-in, send the link, end the turn
 
-1. Stop any sign-in that is still waiting. Call `process_manage` with `action='list'`, and kill each running `gwscli auth login` with `action='kill'` and its `session_id`.
-2. Start the sign-in in the background with `terminal`:
-   - `command`: `XDG_CONFIG_HOME=<folder> gwscli auth login docs update_doc sheets append_values`
-   - `background`: `true`
-   - `persist_on_release`: `true`
+Make these tool calls exactly, in this order. Change only the folder and the commands after `auth login`.
 
-   Set nothing else, and never a `timeout`. The call returns at once with a `session_id`.
-3. Call `process_manage` with `action='wait'`, that `session_id` and `timeout=5`. Then call it with `action='log'` and the same `session_id`. Copy the whole link that starts with `https://accounts.google.com/` from the log. Do not use `poll` for this, because it shows only the end of the output and cuts the link.
+1. Stop any sign-in that is still waiting. Call `process_manage` with:
+
+   ```json
+   {"action": "list"}
+   ```
+
+   For each running `gwscli auth login` in the list, call `process_manage` with:
+
+   ```json
+   {"action": "kill", "session_id": "<its session_id>"}
+   ```
+
+2. Start the sign-in. Call `terminal` with exactly these three arguments, for example for Docs editing on the personal account:
+
+   ```json
+   {"command": "XDG_CONFIG_HOME=/opt/data/home/.config gwscli auth login docs update_doc", "background": true, "persist_on_release": true}
+   ```
+
+   Do not add `notify`, `timeout` or `heartbeat`. `persist_on_release` keeps the sign-in alive while you wait for your owner, and `notify` would start an extra turn when it ends. The call returns at once with a `session_id`.
+3. Give gwscli a moment to print the link, then read the whole output. Call `process_manage` with:
+
+   ```json
+   {"action": "wait", "session_id": "<the session_id>", "timeout": 5}
+   ```
+
+   Then call `process_manage` with:
+
+   ```json
+   {"action": "log", "session_id": "<the session_id>"}
+   ```
+
+   Copy the whole link that starts with `https://accounts.google.com/` from the log. Do not use `poll` for this, because it shows only the end of the output and cuts the link.
 4. End the turn now with a reply that contains:
    - the whole link, unchanged;
    - which account to choose on Google's page;
