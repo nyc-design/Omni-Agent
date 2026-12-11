@@ -62,6 +62,23 @@ RUN npm install --global --prefix /usr/local cf \
 COPY plugins/omni-push /opt/hermes/plugins/omni-push
 RUN /opt/hermes/tools/uv-*/uv pip install --python /opt/hermes/.venv/bin/python --no-cache "kalyke-apns>=1.5,<1.6"
 
+# uv and uvx ship in the upstream image but are not on PATH. Link them into /usr/local/bin,
+# as upstream links its own node, npm and rg.
+RUN ln -s /opt/hermes/tools/uv-*/uv /opt/hermes/tools/uv-*/uvx /usr/local/bin/
+
+# Tools Omni installs for itself go to the data volume, the only place an image update keeps.
+# Each variable is its installer's documented setting; /opt/data/.local/bin is already on Omni's PATH.
+# uv tools run on uv's own Python on the volume, so a new Python in the image cannot break them.
+ENV NPM_CONFIG_PREFIX=/opt/data/.local \
+    UV_TOOL_DIR=/opt/data/.local/share/uv/tools \
+    UV_TOOL_BIN_DIR=/opt/data/.local/bin \
+    UV_PYTHON_PREFERENCE=only-managed \
+    UV_PYTHON_INSTALL_DIR=/opt/data/.local/share/uv/python \
+    PIPX_HOME=/opt/data/.local/share/pipx \
+    PIPX_BIN_DIR=/opt/data/.local/bin \
+    GOBIN=/opt/data/.local/bin \
+    CARGO_INSTALL_ROOT=/opt/data/.local
+
 # Settings the repository owns. Hermes reads /etc/hermes/config.yaml as its managed
 # scope: these keys win over the config file on the data volume.
 COPY --chmod=0644 managed/config.yaml /etc/hermes/config.yaml

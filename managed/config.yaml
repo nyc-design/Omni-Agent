@@ -59,6 +59,17 @@ tools:
     # pinned because upstream reserves the default "auto" for a mode that may send the
     # full descriptions again. Quoted, because YAML reads a bare on as true.
     enabled: "on"
+  # Hosted connectors sign services in through the Nous Research portal; Omni uses the image's
+  # command-line tools instead. Off, `hermes connectors` refuses to run and the connector tool
+  # cannot connect a hosted account, though it can still manage plain MCP servers.
+  connectors:
+    enabled: false
+
+# The Omni app and the Webapp are Hermes's "desktop" surface. Its built-in hint introduces
+# "the Hermes desktop app" and describes previews the app does not render, so Omni gets its own.
+platform_hints:
+  desktop:
+    replace: "You are chatting with your owner in the Omni app, usually on their phone. Markdown renders: headings, lists, tables, code blocks and links. Keep replies easy to read on a small screen. Files you write are not shown in the app, so put what matters in the reply, or share a file through a service your owner can open, such as Google Drive, and send the link."
 
 # "apns" is the omni-push plugin's notification platform. Hermes would otherwise send a
 # "gateway online" and a "shutting down" notification to the phone on every restart.
