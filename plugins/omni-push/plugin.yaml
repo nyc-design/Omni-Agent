@@ -1,7 +1,7 @@
 name: omni-push
 label: Omni app
 kind: platform
-version: "1.1.0"
+version: "1.2.0"
 manifest_version: 2
 description: "Sends notifications to the Omni iPhone app directly through Apple's push service (APNs), without a relay, and delivers jobs scheduled from app chats to Bot Chat."
 author: Omni
