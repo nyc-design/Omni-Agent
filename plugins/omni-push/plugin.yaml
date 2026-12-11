@@ -1,0 +1,40 @@
+name: omni-push
+label: Omni app notifications
+kind: platform
+version: "1.0.0"
+manifest_version: 2
+description: "Sends notifications to the Omni iPhone app directly through Apple's push service (APNs), without a relay."
+author: Omni
+provides_hooks:
+  - post_llm_call
+  - on_human_input_request
+python_dependencies:
+  - "kalyke-apns>=1.5,<1.6"
+config_schema:
+  show_preview:
+    type: bool
+    default: true
+    description: "Include a short text preview in notifications. Notification text passes through Apple's servers."
+# Hermes documents that a plugin is disabled while a requires_env variable is missing. Every variable
+# is optional here, so that Omni still starts without APNs credentials and the plugin logs what is missing.
+optional_env:
+  - name: HERMES_PROVIDER_APNS_API_KEY
+    description: "Contents of the APNs authentication key file (.p8)"
+    prompt: "APNs key contents"
+    password: true
+  - name: OMNI_PUSH_APNS_KEY_ID
+    description: "Key ID of the APNs authentication key"
+    prompt: "APNs key ID"
+    password: false
+  - name: OMNI_PUSH_APNS_TEAM_ID
+    description: "Apple Developer team ID that owns the key"
+    prompt: "Apple team ID"
+    password: false
+  - name: OMNI_PUSH_APNS_TOPIC
+    description: "Bundle identifier of the Omni app"
+    prompt: "Bundle identifier"
+    password: false
+  - name: OMNI_PUSH_APNS_BASE_URL
+    description: "Sends to this address instead of Apple's servers. Only the integration test sets it."
+    prompt: "APNs test address"
+    password: false
