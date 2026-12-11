@@ -11,6 +11,7 @@ The host installs nothing. It adds the snippet to its compose file with its own 
 | `Dockerfile` | Extends the upstream `nousresearch/hermes-agent` image with the command-line tools Omni uses. |
 | `managed/config.yaml` | The settings this repository owns. The image installs it as Hermes's managed scope, so these keys win over the config file on the data volume. |
 | `SOUL.md` | Omni's permanent instructions. Hermes copies it to the data volume on first boot. |
+| `plugins/omni-push/` | The Hermes plugin for the Omni iPhone app. It sends notifications and delivers scheduled results to Bot Chat; see [iPhone notifications](#iphone-notifications). |
 | `docker-compose.snippet.yml` | The service definition the host appends to its compose file. |
 | `tests/smoke-test.sh` | Builds the image, boots it and checks the behaviour described below. |
 | `.github/workflows/build.yaml` | Builds for amd64 and arm64, runs the smoke test, then publishes `ghcr.io/nyc-design/omni-agent`. |
@@ -41,6 +42,7 @@ Every value, secrets included, is written directly in the compose block, so the 
 | `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` | `replace-with-the-sign-in-password` | Sign-in password. |
 | `HERMES_DASHBOARD_BASIC_AUTH_SECRET` | `replace-with-a-random-secret` | Signs sign-in sessions. Generate with `openssl rand -hex 32`. |
 | `CLOUDFLARE_API_TOKEN` | `""` | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
+| `HERMES_PROVIDER_APNS_API_KEY`, `OMNI_PUSH_APNS_KEY_ID`, `OMNI_PUSH_APNS_TEAM_ID`, `OMNI_PUSH_APNS_TOPIC` | `""` and `com.example.omni` | Optional. Apple push credentials for the iPhone app; see [iPhone notifications](#iphone-notifications). |
 
 Find the subnet for `OMNI_TRUSTED_PROXY` with `docker network inspect <network> --format '{{(index .IPAM.Config 0).Subnet}}'`.
 
@@ -81,9 +83,46 @@ Omni manages Cloudflare with `cf`, Cloudflare's own command-line tool, which cov
 
 Check either with `docker exec -u hermes -e HOME=/opt/data/home omni cf auth whoami`.
 
+### iPhone notifications
+
+The image contains the `omni-push` plugin for the Omni iPhone app. The plugin sends notifications to the phone directly through Apple's push service (APNs), with no relay in between. The app registers its device token with the plugin every time it connects, and it removes the token when the owner signs out.
+
+The plugin sends a notification in three cases:
+
+1. A reply finishes in a conversation that no app or Webapp has open.
+2. Omni waits for an approval or for the answer to a clarifying question, and nobody has the conversation open.
+3. A scheduled job with `deliver: apns` produces its result.
+
+The app has one main conversation called Bot Chat. When Omni schedules a job from a conversation in the app and gives no destination, the plugin sets the destination to Bot Chat. Without that, Hermes would deliver such a result into the Webapp's Inbox, where the phone never sees it. Omni then answers the delivered result in Bot Chat, and that answer is a reply in a conversation nobody has open, so the phone is notified once. A job with an explicit destination, such as `deliver: apns` or a messaging platform, keeps it.
+
+Each notification has the title "Omni" and a short preview of the text. Notification text passes through Apple's servers. To send a fixed sentence such as "Omni replied." instead, set the plugin setting on the volume with `docker exec -u hermes -e HOME=/opt/data/home omni hermes config set plugins.entries.omni-push.settings.show_preview false`.
+
+The plugin needs the four values in the compose block. While any of them is empty, Omni runs as usual, and the plugin logs which values are missing and sends nothing.
+
+| Line in the block | Value |
+|---|---|
+| `HERMES_PROVIDER_APNS_API_KEY` | The contents of the `.p8` key file, written as a YAML block as the snippet's comment shows. Hermes removes this name from the environment of every command Omni runs. |
+| `OMNI_PUSH_APNS_KEY_ID` | The key's Key ID. |
+| `OMNI_PUSH_APNS_TEAM_ID` | The Team ID of the Apple Developer account. |
+| `OMNI_PUSH_APNS_TOPIC` | The app's bundle identifier, the same value as `expo.ios.bundleIdentifier` in the app's `app.json`. |
+
+These come from Apple's developer portal:
+
+1. In Certificates, Identifiers & Profiles, register an App ID with the app's real bundle identifier and turn on the Push Notifications capability.
+2. Under Keys, create a key with Apple Push Notifications service (APNs) enabled. If the portal asks for an environment, choose the one that covers both Sandbox and Production, because the plugin signs with one key for both. Download the `.p8` file, which Apple offers only once.
+3. Copy the Team ID from the Membership page.
+
+A build that Xcode installs on a phone gets development tokens, and the plugin sends those to Apple's sandbox server. A TestFlight or App Store build gets production tokens. The app tells the plugin which kind it has.
+
+Hermes loads the plugin from `/opt/hermes/plugins/` without any configuration. Do not run `hermes plugins enable omni-push`: that command builds a second copy of Hermes's Python environment on the data volume, about 657 MB, only to add the plugin's one dependency, which the image already has. Do not pin `plugins.enabled` in `managed/config.yaml` either, because a pinned list replaces the list on the volume and turns off Hermes's default plugins.
+
+The plugin offers two methods over the gateway socket: `plugin.omni-push.device.register` with `device_token` and `environment` (`development` or `production`), and `plugin.omni-push.device.unregister` with `device_token`. It keeps the tokens in its own file on the data volume and drops a token when APNs rejects it. `managed/config.yaml` turns off Hermes's "gateway online" and "shutting down" notifications for this platform, which would otherwise reach the phone on every restart.
+
+The smoke test checks that the plugin and its dependency are installed, that it starts without credentials, and that the key is hidden from commands. The Omni-App repository has an integration test that runs the plugin against a fake APNs server. The connection to Apple's real servers has not been tested.
+
 ### Secrets
 
-Hermes removes its own secret names from the environment of every command Omni runs, and the snippet uses such a name for the model key (`HERMES_MODEL_API_KEY`) for that reason. The smoke test checks that the model key and the Webapp secrets do not reach a command, and that the Cloudflare token does, because `cf` needs it.
+Hermes removes its own secret names from the environment of every command Omni runs, and the snippet uses such a name for the model key (`HERMES_MODEL_API_KEY`) for that reason. The APNs key is named `HERMES_PROVIDER_APNS_API_KEY` for the same reason. The smoke test checks that the model key, the APNs key and the Webapp secrets do not reach a command, and that the Cloudflare token does, because `cf` needs it.
 
 This stops a secret from turning up in the output of `env` or being inherited by a script. It is not a wall. Omni's commands run as the same user as Hermes, so a command that sets out to read the Hermes process's environment can. Give Omni only tokens whose full permissions you accept it using.
 
@@ -136,6 +175,7 @@ If the endpoint is a proxy that compresses context and leaves retrieval markers 
 ```bash
 tests/smoke-test.sh                               # build, then test
 OMNI_TEST_IMAGE=omni-agent:dev tests/smoke-test.sh   # test an image you already built
+python3 -m unittest discover -s plugins/omni-push/tests   # the plugin's unit tests, no Docker
 ```
 
 The test needs Docker. It takes about three minutes once the image is built, uses throwaway values and never contacts an inference endpoint.

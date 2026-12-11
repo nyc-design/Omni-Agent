@@ -59,3 +59,9 @@ tools:
     # pinned because upstream reserves the default "auto" for a mode that may send the
     # full descriptions again. Quoted, because YAML reads a bare on as true.
     enabled: "on"
+
+# "apns" is the omni-push plugin's notification platform. Hermes would otherwise send a
+# "gateway online" and a "shutting down" notification to the phone on every restart.
+platforms:
+  apns:
+    gateway_restart_notification: false

@@ -54,6 +54,14 @@ RUN curl -fsSL https://raw.githubusercontent.com/oracle/oci-cli/master/scripts/i
 RUN npm install --global --prefix /usr/local cf \
  && npm cache clean --force
 
+# The Omni app plugin: iPhone notifications through Apple's push service, and jobs scheduled
+# from app chats delivered to Bot Chat. Hermes loads a platform plugin from /opt/hermes/plugins
+# without `hermes plugins enable`. Its one dependency goes into Hermes's own environment, so
+# Hermes builds no separate plugin environment on the data volume. Keep the version range
+# equal to python_dependencies in plugins/omni-push/plugin.yaml.
+COPY plugins/omni-push /opt/hermes/plugins/omni-push
+RUN /opt/hermes/tools/uv-*/uv pip install --python /opt/hermes/.venv/bin/python --no-cache "kalyke-apns>=1.5,<1.6"
+
 # Settings the repository owns. Hermes reads /etc/hermes/config.yaml as its managed
 # scope: these keys win over the config file on the data volume.
 COPY --chmod=0644 managed/config.yaml /etc/hermes/config.yaml

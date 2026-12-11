@@ -4,3 +4,5 @@ tests
 README.md
 AGENTS.md
 docker-compose.snippet.yml
+plugins/*/tests
+**/__pycache__
