@@ -27,7 +27,7 @@ The image adds `gh`, `jq`, `gcloud`, `gwscli` (Google's Workspace CLI), `cf` (Cl
 
 ### Values to set
 
-Settings are written directly in the compose block. The snippet holds example values; replace these on the host:
+Every value, secrets included, is written directly in the compose block, so the host needs no `.env` file. Keep the host's compose file private. The snippet holds example values; replace these on the host:
 
 | Line in the block | Example | Meaning |
 |---|---|---|
@@ -37,24 +37,19 @@ Settings are written directly in the compose block. The snippet holds example va
 | `OMNI_TRUSTED_PROXY` | `172.18.0.0/16` | Subnet of the Docker network that Traefik and Omni share. |
 | `HERMES_DASHBOARD_BASIC_AUTH_USERNAME` | `owner` | Sign-in name. |
 | `OMNI_TIMEZONE` | `Europe/Berlin` | IANA timezone. Schedules such as "every day at 8" are read in it. |
+| `HERMES_MODEL_API_KEY` | `replace-with-the-inference-key` | A key for the inference endpoint used only by Omni, so its usage can be told apart. |
+| `HERMES_DASHBOARD_BASIC_AUTH_PASSWORD` | `replace-with-the-sign-in-password` | Sign-in password. |
+| `HERMES_DASHBOARD_BASIC_AUTH_SECRET` | `replace-with-a-random-secret` | Signs sign-in sessions. Generate with `openssl rand -hex 32`. |
+| `CLOUDFLARE_API_TOKEN` | `""` | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
 
 Find the subnet for `OMNI_TRUSTED_PROXY` with `docker network inspect <network> --format '{{(index .IPAM.Config 0).Subnet}}'`.
 
-Only the secrets come from the host `.env`:
-
-| `.env` key | Meaning |
-|---|---|
-| `OMNI_LLM_API_KEY` | A key for the inference endpoint used only by Omni, so its usage can be told apart. |
-| `OMNI_WEBAPP_PASSWORD` | Sign-in password. Generate with `openssl rand -base64 24`. |
-| `OMNI_WEBAPP_SESSION_SECRET` | Signs sign-in sessions. Generate with `openssl rand -base64 32`. |
-| `OMNI_CLOUDFLARE_API_TOKEN` | Optional. A Cloudflare API token; see [Cloudflare](#cloudflare). |
-
-Compose expands `$` inside `.env` values. Put a value that contains `$` in single quotes.
+Compose expands `$` in the compose file. Write a value that contains `$` with `$$` instead.
 
 ### First start
 
-1. Create the data directory: `sudo mkdir -p /opt/coder-stack/omni-data`. The container gives it to its own unprivileged user on start.
-2. Append `docker-compose.snippet.yml` to the host compose file, replace the example values, and add the secrets to the host `.env`.
+1. Append `docker-compose.snippet.yml` to the host compose file and replace the example values.
+2. Point the DNS record for the Webapp hostname at the host's Tailscale address.
 3. Run `docker compose up -d omni`.
 4. Open the Webapp hostname from a device on the tailnet and sign in.
 
@@ -80,7 +75,7 @@ A token for one of these tools does not belong in the compose file. Hermes remov
 
 Omni manages Cloudflare with `cf`, Cloudflare's own command-line tool, which covers the whole Cloudflare API. There are two ways to sign it in.
 
-**An API token.** Put a token in the host `.env` as `OMNI_CLOUDFLARE_API_TOKEN`. The snippet passes it to the container as `CLOUDFLARE_API_TOKEN`, which `cf` reads. The token's permissions are Omni's permissions, so create a narrow one in the Cloudflare dashboard under My Profile, API Tokens. For DNS only, the "Edit zone DNS" template limited to the one zone is enough. A token limited to one zone is the narrowest access Cloudflare offers, so prefer it.
+**An API token.** Write a token into the compose block as `CLOUDFLARE_API_TOKEN`, which `cf` reads. The token's permissions are Omni's permissions, so create a narrow one in the Cloudflare dashboard under My Profile, API Tokens. For DNS only, the "Edit zone DNS" template limited to the one zone is enough. A token limited to one zone is the narrowest access Cloudflare offers, so prefer it.
 
 **A sign-in.** Leave the token out and run `docker exec -it -u hermes -e HOME=/opt/data/home omni cf auth login --no-browser`. `cf` prints a link to approve in a browser and keeps the sign-in on the data volume. `--scopes` chooses which OAuth scopes it asks for.
 
@@ -94,7 +89,7 @@ This stops a secret from turning up in the output of `env` or being inherited by
 
 ## What survives a restart
 
-Everything Omni must keep is in one directory: `/opt/data` in the container, which is `/opt/coder-stack/omni-data` on the host. It holds memory, sessions, skills, scheduled jobs and their notepads, `SOUL.md`, `config.yaml`, plugins and the tool sign-ins.
+Everything Omni must keep is in one directory: `/opt/data` in the container, which is `./omni` next to the host's compose file. Compose creates it on first start, and the container gives it to its own unprivileged user. It holds memory, sessions, skills, scheduled jobs and their notepads, `SOUL.md`, `config.yaml`, plugins and the tool sign-ins.
 
 The directory is a bind mount, so `docker compose down -v` does not delete it. Replacing the container, which is what Watchtower does, leaves it untouched. The smoke test checks exactly this: it removes the container, starts a new one on the same volume, and looks for a scheduled job, a memory file, a config change, a tool credential and an edit to `SOUL.md`.
 

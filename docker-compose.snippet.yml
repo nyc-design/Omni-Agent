@@ -3,12 +3,11 @@
 # and Omni's instructions, and Watchtower replaces the container when a new image is
 # published.
 #
-# Settings are written directly in this block. Only the secrets come from the host
-# .env, and README.md ("Values to set") lists them.
+# Every value, secrets included, is written directly in this block, so the host needs no
+# .env file. README.md ("Values to set") lists them. Keep the host compose file private.
 #
-# Before the first start:
-#   sudo mkdir -p /opt/coder-stack/omni-data
-#   point the DNS record for the Webapp hostname at the host's Tailscale address
+# Before the first start, point the DNS record for the Webapp hostname at the host's
+# Tailscale address. Compose creates ./omni next to the compose file on first start.
 #
 # Omni is reachable only from the tailnet. Hermes allows username/password sign-in
 # on a VPN but not on the public internet, so do not remove the allowlist below
@@ -33,7 +32,7 @@ services:
       OMNI_MODEL: omni
       # A key used only by Omni. Hermes removes a variable named HERMES_MODEL_API_KEY
       # from the environment of the commands Omni runs, so do not rename it.
-      HERMES_MODEL_API_KEY: ${OMNI_LLM_API_KEY:?set in .env}
+      HERMES_MODEL_API_KEY: replace-with-the-inference-key
 
       # ── Webapp ─────────────────────────────────────────────────────────
       # The address people open. Use the same hostname as the Traefik rule below.
@@ -41,9 +40,10 @@ services:
       # The subnet of the Docker network that Traefik and Omni share.
       OMNI_TRUSTED_PROXY: 172.18.0.0/16
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: owner
-      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${OMNI_WEBAPP_PASSWORD:?set in .env}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: replace-with-the-sign-in-password
       # Signs sign-in sessions. Without it every restart signs everyone out.
-      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${OMNI_WEBAPP_SESSION_SECRET:?set in .env}
+      # Generate with: openssl rand -hex 32
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: replace-with-a-random-secret
 
       # ── Locale ─────────────────────────────────────────────────────────
       # IANA name. Schedules such as "every day at 8" are read in this timezone.
@@ -53,13 +53,13 @@ services:
       # An API token for the cf command. Omni's commands see this variable, because
       # cf reads it from the environment, so the token's permissions are Omni's
       # permissions. Left empty, cf is simply not signed in.
-      CLOUDFLARE_API_TOKEN: ${OMNI_CLOUDFLARE_API_TOKEN:-}
+      CLOUDFLARE_API_TOKEN: ""
     volumes:
       # Everything Omni must keep: memory, sessions, skills, scheduled jobs, its
       # instructions, config, plugins and each tool's sign-in. A bind mount, not a
       # named volume, so `docker compose down -v` cannot delete it and the host can
       # back it up as a plain directory.
-      - /opt/coder-stack/omni-data:/opt/data
+      - ./omni:/opt/data
     labels:
       - "traefik.enable=true"
       - "traefik.http.services.omni.loadbalancer.server.port=9120"
