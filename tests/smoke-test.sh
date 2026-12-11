@@ -156,9 +156,20 @@ echo "== Omni app plugin"
 docker exec -u hermes "$container" /opt/hermes/.venv/bin/python -c 'import kalyke' \
   || fail "kalyke is not installed in Hermes's environment"
 # The container has only the APNs key, so the plugin must load, name the three missing values and stay silent.
+# Hermes defers bundled platform plugins, and the gateway imports omni-push only when its profile-reconcile
+# watcher starts, which can be well after /api/status reports the gateway running. So the check waits for the line.
 missing_line='omni-push: no notifications will be sent, because these environment variables are missing: OMNI_PUSH_APNS_KEY_ID, OMNI_PUSH_APNS_TEAM_ID, OMNI_PUSH_APNS_TOPIC'
-docker exec "$container" grep -qF "$missing_line" /opt/data/logs/gateway.log \
-  || fail "the omni-push plugin did not load, or did not report the missing APNs values"
+plugin_reported_missing_values() {
+  for _ in $(seq 1 60); do
+    docker exec "$container" grep -qF "$missing_line" /opt/data/logs/gateway.log && return 0
+    sleep 2
+  done
+  echo "gateway.log lines about plugins and omni-push:" >&2
+  docker exec "$container" grep -iE 'omni.push|plugin' /opt/data/logs/gateway.log >&2 || true
+  return 1
+}
+plugin_reported_missing_values \
+  || fail "the omni-push plugin did not report the missing APNs values within 120 seconds"
 pass "the plugin loaded without APNs credentials and kalyke is installed"
 
 echo "== Webapp sign-in"
