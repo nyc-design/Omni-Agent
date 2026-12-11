@@ -62,6 +62,12 @@ RUN npm install --global --prefix /usr/local cf \
 COPY plugins/omni-push /opt/hermes/plugins/omni-push
 RUN /opt/hermes/tools/uv-*/uv pip install --python /opt/hermes/.venv/bin/python --no-cache "kalyke-apns>=1.5,<1.6"
 
+# Omni's own skills sit beside Hermes's bundled skills. Hermes copies bundled skills to the data
+# volume on every start and updates a copy when the image's version changes, unless it was edited
+# there. managed/config.yaml cannot list an image folder in skills.external_dirs instead, because
+# Hermes reads skill settings only from the config.yaml on the volume.
+COPY skills/gwscli-accounts /opt/hermes/skills/productivity/gwscli-accounts
+
 # uv and uvx ship in the upstream image but are not on PATH. Link them into /usr/local/bin,
 # as upstream links its own node, npm and rg.
 RUN ln -s /opt/hermes/tools/uv-*/uv /opt/hermes/tools/uv-*/uvx /usr/local/bin/
