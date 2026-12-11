@@ -112,6 +112,9 @@ expect_config approvals.cron_mode deny
 expect_config approvals.unattended_mode deny
 expect_config terminal.backend local
 expect_config tools.tool_search.enabled on
+expect_config tools.connectors.enabled false
+[[ "$(config_value platform_hints.desktop.replace)" == "You are chatting with your owner in the Omni app"* ]] \
+  || fail "the desktop platform hint is not Omni's"
 expect_config platforms.apns.gateway_restart_notification false
 pass "managed settings are active"
 
@@ -169,11 +172,26 @@ pass "Webapp rejects anonymous requests and accepts the configured login"
 
 echo "== tools as the unprivileged user"
 for tool_command in "gh --version" "jq --version" "gcloud --version" "gwscli version" "cf --version" \
-  "coder version" "oci --version" "git --version" "rg --version" "node --version"; do
+  "coder version" "oci --version" "git --version" "rg --version" "node --version" "npm --version" \
+  "uv --version" "uvx --version"; do
   docker exec -u hermes -e HOME=/opt/data/home "$container" sh -c "$tool_command" >/dev/null 2>&1 \
     || fail "'$tool_command' failed as the hermes user"
 done
 pass "all tools run"
+
+echo "== tools Omni installs for itself"
+# The gateway's PATH is the PATH of every command Omni runs.
+gateway_path() {
+  docker exec -u hermes "$container" sh -c \
+    'tr "\0" "\n" < /proc/$(pgrep -u hermes -f "^/opt/hermes/.venv/bin/python.*gateway run" | head -n 1)/environ | sed -n "s/^PATH=//p"'
+}
+self_install_bin=/opt/data/.local/bin
+[[ ":$(gateway_path):" == *":$self_install_bin:"* ]] || fail "$self_install_bin is not on the PATH of Omni's commands"
+install_dirs=$(docker exec -u hermes -e HOME=/opt/data/home "$container" sh -c \
+  'npm config get prefix; uv tool dir; uv tool dir --bin; uv python dir')
+[ "$install_dirs" = "$(printf '%s\n' /opt/data/.local /opt/data/.local/share/uv/tools "$self_install_bin" /opt/data/.local/share/uv/python)" ] \
+  || fail "npm and uv do not install onto the data volume: $(tr '\n' ' ' <<<"$install_dirs")"
+pass "npm and uv install onto the data volume, and its bin directory is on Omni's PATH"
 
 echo "== state survives replacing the container"
 docker exec "$container" hermes cron create --name smoke-persistence --paused 'every 1h' 'Smoke test job.' >/dev/null
@@ -181,7 +199,9 @@ docker exec "$container" hermes config set dashboard.theme midnight >/dev/null
 docker exec -u hermes "$container" sh -c '
   printf "smoke-memory\n" > /opt/data/memories/MEMORY.md
   printf "\nOwner edit.\n" >> /opt/data/SOUL.md
-  mkdir -p /opt/data/home/.config/smoke && printf "smoke-credential\n" > /opt/data/home/.config/smoke/token'
+  mkdir -p /opt/data/home/.config/smoke && printf "smoke-credential\n" > /opt/data/home/.config/smoke/token
+  mkdir -p /opt/data/.local/bin && printf "#!/bin/sh\necho smoke-tool\n" > /opt/data/.local/bin/omni-smoke-tool
+  chmod +x /opt/data/.local/bin/omni-smoke-tool'
 
 docker stop -t 90 "$container" >/dev/null
 [ "$(docker inspect "$container" --format '{{.State.ExitCode}}')" = 0 ] || fail "the container did not stop cleanly"
@@ -194,7 +214,9 @@ expect_config dashboard.theme midnight
 [ "$(docker exec "$container" cat /opt/data/memories/MEMORY.md)" = smoke-memory ] || fail "the memory file was lost"
 [ "$(docker exec "$container" cat /opt/data/home/.config/smoke/token)" = smoke-credential ] || fail "a tool credential file was lost"
 docker exec "$container" grep -q '^Owner edit\.$' /opt/data/SOUL.md || fail "an edit to SOUL.md on the volume was overwritten"
+[ "$(docker exec -u hermes -e HOME=/opt/data/home -e PATH="$(gateway_path)" "$container" omni-smoke-tool)" = smoke-tool ] \
+  || fail "a tool Omni installed was lost or is no longer on its PATH"
 expect_config model.default "$expected_model"
-pass "scheduled job, memory, user config, tool credentials and SOUL.md edits survived"
+pass "scheduled job, memory, user config, tool credentials, a self-installed tool and SOUL.md edits survived"
 
 echo "smoke test passed"
