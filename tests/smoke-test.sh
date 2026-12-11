@@ -99,6 +99,15 @@ docker exec "$container" cat /opt/data/SOUL.md | cmp -s - "$repo_root/SOUL.md" \
   || fail "SOUL.md on the volume differs from the repository's SOUL.md"
 pass "SOUL.md was seeded from the repository"
 
+# Hermes copies the skills in /opt/hermes/skills to the volume on every start and lists them as built in.
+docker exec "$container" cat /opt/data/skills/productivity/gwscli-accounts/SKILL.md \
+  | cmp -s - "$repo_root/skills/gwscli-accounts/SKILL.md" \
+  || fail "the gwscli-accounts skill on the volume differs from the repository's"
+grep -Eq 'gwscli-accounts +│ productivity +│ builtin' \
+  <<<"$(docker exec "$container" hermes skills list --source builtin --enabled-only)" \
+  || fail "Hermes does not list the gwscli-accounts skill as an enabled built-in skill"
+pass "the gwscli-accounts skill reached the volume and is enabled"
+
 echo "== managed settings"
 expect_config model.provider custom
 expect_config model.default "$expected_model"

@@ -11,6 +11,7 @@ The host installs nothing. It adds the snippet to its compose file with its own 
 | `Dockerfile` | Extends the upstream `nousresearch/hermes-agent` image with the command-line tools Omni uses, and points the tools Omni installs for itself at the data volume. |
 | `managed/config.yaml` | The settings this repository owns. The image installs it as Hermes's managed scope, so these keys win over the config file on the data volume. |
 | `SOUL.md` | Omni's permanent instructions. Hermes copies it to the data volume on first boot. |
+| `skills/` | Omni's own skills, which Hermes loads when a task needs one. The image installs them beside Hermes's bundled skills, so every update brings the current version to the volume. |
 | `plugins/omni-push/` | The Hermes plugin for the Omni iPhone app. It sends notifications and delivers scheduled results to Bot Chat; see [iPhone notifications](#iphone-notifications). |
 | `docker-compose.snippet.yml` | The service definition the host appends to its compose file. |
 | `tests/smoke-test.sh` | Builds the image, boots it and checks the behaviour described below. |
@@ -64,12 +65,11 @@ Each tool keeps its sign-in in its usual place under the home directory. Hermes 
 ```bash
 docker exec -it -u hermes -e HOME=/opt/data/home omni gh auth login
 docker exec -it -u hermes -e HOME=/opt/data/home omni gcloud auth login --no-launch-browser
-docker exec -it -u hermes -e HOME=/opt/data/home omni gwscli auth login --bundle=readonly
 docker exec -it -u hermes -e HOME=/opt/data/home omni coder login https://<coder host>
 docker exec -it -u hermes -e HOME=/opt/data/home omni oci setup config
 ```
 
-`gwscli` first needs an OAuth client: see `/usr/local/share/doc/gwscli/README.md` in the container. Start with the read-only bundle. Google's scope for creating Gmail drafts also allows sending, so "draft but never send" rests on Omni's own rule to ask first, not on Google.
+Omni signs Google accounts in to `gwscli` itself, from Bot Chat, following its `gwscli-accounts` skill. Each account gets its own folder, `/opt/data/home/.config/gws/<email>`, because `gwscli auth setup` in a shared folder logs the previous account out. Each account also needs its own Personal mode OAuth client, because such a client works only for the Google account that created it. Omni sends the link that creates the client, takes the downloaded client file as an attachment, and starts `gwscli auth login` in the container. After approving, the owner pastes the address of the page that fails to load, and Omni passes it to the waiting `gwscli` with `curl`. Omni starts with the read-only bundle. Google's scope for creating Gmail drafts also allows sending, so "draft but never send" rests on Omni's own rule to ask first, not on Google.
 
 A token for one of these tools does not belong in the compose file. Hermes removes the names it knows, `GH_TOKEN` among them, from the environment of the commands Omni runs, so `gh` would not see it. Sign the tool in instead.
 
