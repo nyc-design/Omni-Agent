@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Builds the Omni image, boots it on an empty volume and checks what the repository
 # promises: the managed settings apply, the Webapp requires sign-in, secrets stay out of
-# the environment of the commands Omni runs, every added tool runs as the unprivileged
-# user, and state survives replacing the container.
+# the environment of the commands Omni runs, the Omni app plugin loads, every added tool
+# runs as the unprivileged user, and state survives replacing the container.
 #
 # Usage: tests/smoke-test.sh
 #   OMNI_TEST_IMAGE=<image>  test an image that is already built, instead of building.
@@ -49,6 +49,7 @@ start_container() {
     -e HERMES_DASHBOARD_BASIC_AUTH_USERNAME="$webapp_username" \
     -e HERMES_DASHBOARD_BASIC_AUTH_PASSWORD="$webapp_password" \
     -e HERMES_DASHBOARD_BASIC_AUTH_SECRET=smoke-test-signing-secret-0123456789abcdef \
+    -e HERMES_PROVIDER_APNS_API_KEY=smoke-test-apns-key \
     "$image" gateway run >/dev/null
 }
 
@@ -111,6 +112,7 @@ expect_config approvals.cron_mode deny
 expect_config approvals.unattended_mode deny
 expect_config terminal.backend local
 expect_config tools.tool_search.enabled on
+expect_config platforms.apns.gateway_restart_notification false
 pass "managed settings are active"
 
 # The refusal exits non-zero, so the output is captured before it is checked.
@@ -140,12 +142,21 @@ PYTHON
 }
 
 visible=$(visible_to_tools HERMES_MODEL_API_KEY HERMES_DASHBOARD_BASIC_AUTH_PASSWORD \
-  HERMES_DASHBOARD_BASIC_AUTH_SECRET CLOUDFLARE_API_TOKEN) \
+  HERMES_DASHBOARD_BASIC_AUTH_SECRET HERMES_PROVIDER_APNS_API_KEY CLOUDFLARE_API_TOKEN) \
   || fail "could not build the environment Hermes gives a command"
 # The cf command reads CLOUDFLARE_API_TOKEN from its environment, so that one name must
 # come through. It also proves the check does not pass on an empty environment.
 [ "$visible" = CLOUDFLARE_API_TOKEN ] || fail "a command run by Omni would see: $(tr '\n' ' ' <<<"$visible")"
-pass "the model key and the Webapp secrets are removed, and the Cloudflare token reaches cf"
+pass "the model key, the APNs key and the Webapp secrets are removed, and the Cloudflare token reaches cf"
+
+echo "== Omni app plugin"
+docker exec -u hermes "$container" /opt/hermes/.venv/bin/python -c 'import kalyke' \
+  || fail "kalyke is not installed in Hermes's environment"
+# The container has only the APNs key, so the plugin must load, name the three missing values and stay silent.
+missing_line='omni-push: no notifications will be sent, because these environment variables are missing: OMNI_PUSH_APNS_KEY_ID, OMNI_PUSH_APNS_TEAM_ID, OMNI_PUSH_APNS_TOPIC'
+docker exec "$container" grep -qF "$missing_line" /opt/data/logs/gateway.log \
+  || fail "the omni-push plugin did not load, or did not report the missing APNs values"
+pass "the plugin loaded without APNs credentials and kalyke is installed"
 
 echo "== Webapp sign-in"
 docker exec "$container" sh -c \

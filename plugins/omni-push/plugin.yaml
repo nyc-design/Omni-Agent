@@ -1,11 +1,12 @@
 name: omni-push
-label: Omni app notifications
+label: Omni app
 kind: platform
-version: "1.0.0"
+version: "1.1.0"
 manifest_version: 2
-description: "Sends notifications to the Omni iPhone app directly through Apple's push service (APNs), without a relay."
+description: "Sends notifications to the Omni iPhone app directly through Apple's push service (APNs), without a relay, and delivers jobs scheduled from app chats to Bot Chat."
 author: Omni
 provides_hooks:
+  - pre_tool_call
   - post_llm_call
   - on_human_input_request
 python_dependencies:
@@ -35,6 +36,6 @@ optional_env:
     prompt: "Bundle identifier"
     password: false
   - name: OMNI_PUSH_APNS_BASE_URL
-    description: "Sends to this address instead of Apple's servers. Only the integration test sets it."
+    description: "Sends to this address instead of Apple's servers. Only tests set it."
     prompt: "APNs test address"
     password: false

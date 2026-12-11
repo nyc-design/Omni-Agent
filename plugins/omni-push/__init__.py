@@ -1,4 +1,4 @@
-"""Omni push notifications: connects the notification rules to Hermes hooks, RPC and cron delivery."""
+"""Omni app integration: connects the notification rules and the follow-up rule to Hermes hooks, RPC and cron delivery."""
 
 from __future__ import annotations
 
@@ -20,7 +20,16 @@ def register(ctx: Any) -> None:
     from .apns_platform import register_apns_platform
     from .apns_sender import ApnsNotifier, create_kalyke_client_factory, create_kalyke_delivery_settings
     from .device_token_store import DeviceTokenStore
+    from .follow_up_delivery import bot_chat_delivery_directive
     from .notification_rules import Notification, SessionFacts, prompt_notification, reply_notification
+
+    def on_tool_call(tool_name: str = "", args: Any = None, **_: Any) -> dict[str, Any] | None:
+        return bot_chat_delivery_directive(
+            tool_name, args, ctx.session_source(), ctx.current_cron_execution() is not None
+        )
+
+    # Registered before the credential check: follow-ups belong in Bot Chat with or without notifications.
+    ctx.register_hook("pre_tool_call", on_tool_call)
 
     credentials = read_apns_credentials(get_secret)
     if credentials is None:

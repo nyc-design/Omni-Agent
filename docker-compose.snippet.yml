@@ -54,6 +54,23 @@ services:
       # cf reads it from the environment, so the token's permissions are Omni's
       # permissions. Left empty, cf is simply not signed in.
       CLOUDFLARE_API_TOKEN: ""
+
+      # ── iPhone notifications (optional) ────────────────────────────────
+      # Lets Omni notify the Omni iPhone app through Apple's push service. README.md
+      # ("iPhone notifications") says where each value comes from. While any of the four
+      # is empty, Omni runs without notifications and logs which values are missing.
+      # The contents of the .p8 key file, as a block, for example:
+      #   HERMES_PROVIDER_APNS_API_KEY: |
+      #     -----BEGIN PRIVATE KEY-----
+      #     ...
+      #     -----END PRIVATE KEY-----
+      # Hermes removes a variable with this name from the environment of the commands
+      # Omni runs, so do not rename it.
+      HERMES_PROVIDER_APNS_API_KEY: ""
+      OMNI_PUSH_APNS_KEY_ID: ""
+      OMNI_PUSH_APNS_TEAM_ID: ""
+      # The app's bundle identifier.
+      OMNI_PUSH_APNS_TOPIC: com.example.omni
     volumes:
       # Everything Omni must keep: memory, sessions, skills, scheduled jobs, its
       # instructions, config, plugins and each tool's sign-in. A bind mount, not a

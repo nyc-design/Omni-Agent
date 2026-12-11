@@ -38,6 +38,12 @@ class ReplyNotificationTests(unittest.TestCase):
     def test_stays_quiet_for_a_terminal_session(self):
         self.assertIsNone(reply_notification(SESSION_ID, "Done.", session_facts(session_source="cli")))
 
+    def test_notifies_for_the_bot_chat_turn_that_answers_a_delivered_job_result(self):
+        # Hermes runs that turn in Bot Chat itself, outside the scheduled run, so it is an ordinary app reply.
+        facts = session_facts(is_scheduled_run=False)
+        notification = reply_notification(SESSION_ID, "Your bank reminder: call before noon.", facts)
+        self.assertEqual(notification, Notification("reply", SESSION_ID, "Your bank reminder: call before noon."))
+
     def test_stays_quiet_for_a_scheduled_run_because_cron_delivery_notifies(self):
         self.assertIsNone(reply_notification(SESSION_ID, "Done.", session_facts(is_scheduled_run=True)))
 
